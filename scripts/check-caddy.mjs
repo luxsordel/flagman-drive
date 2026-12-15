@@ -27,7 +27,7 @@ const upstream = `${name}-upstream`;
 // Values of the parameters the stand really sees: a client search, a card binding session and the
 // signature of a link to a document photo. Any trace of the marker in a log line is a leak.
 const marker = `leak${randomBytes(6).toString('hex')}`;
-const query = ['search', 'session', 'X-Amz-Signature', 'code', 'token', 'cursor']
+const query = ['search', 'session', 'X-Amz-Signature', 'code', 'token', 'cursor', 'user_id']
   .map((key) => `${key}=${marker}`)
   .join('&');
 
@@ -44,6 +44,8 @@ const asset = 'public, max-age=31536000, immutable';
 const cases = [
   { host: 'api.localhost', path: '/rentals/current', status: 200, cache: noStore },
   { host: 'admin.localhost', path: '/admin/clients', status: 200, cache: noStore },
+  { host: 'admin.localhost', path: '/admin/rentals', status: 200, cache: noStore },
+  { host: 'admin.localhost', path: '/admin/support/fines', status: 200, cache: noStore },
   { host: 'admin.localhost', path: '/clients', status: 200, csp: pageCsp, cache: page },
   { host: 'admin.localhost', path: '/assets/index-abc123.js', status: 200, cache: asset },
   // Not index.html, and not with the asset's cache: either would stay a year under its name.
@@ -137,9 +139,9 @@ async function run() {
   // `caddy respond` ignores it entirely, so the 413 case would never fire.
   const stubScript =
     "require('http').createServer((req,res)=>{" +
-    "req.resume();" +
+    'req.resume();' +
     "req.on('end',()=>{" +
-    "res.writeHead(200,{" +
+    'res.writeHead(200,{' +
     // The edge must drop this header (-Server in the Caddyfile), even when the API sends one.
     "'Server':'upstream'," +
     // The API sets these itself (core/middleware.py): the edge must replace them, not add a copy.
@@ -147,10 +149,10 @@ async function run() {
     "'X-Content-Type-Options':'nosniff'," +
     "'Referrer-Policy':'no-referrer'," +
     "'Cache-Control':'no-store'" +
-    "});" +
+    '});' +
     "res.end('ok')" +
-    "});" +
-    "}).listen(8000)";
+    '});' +
+    '}).listen(8000)';
   docker([
     'run',
     '--detach',
@@ -281,10 +283,13 @@ async function run() {
     .filter((line) => line.startsWith('{'))
     .map((line) => JSON.parse(line))
     .filter((entry) => entry.request !== undefined);
-  for (const host of new Set(cases.map((item) => item.host))) {
-    if (!entries.some((e) => e.request.host === host && e.logger.startsWith('http.log.access'))) {
-      problems.push(`${host}: no access log line`);
-    }
+  // A missing log line must not count as successful query redaction.
+  for (const { host, path } of cases) {
+    const logged = entries.some(
+      (e) =>
+        e.logger.startsWith('http.log.access') && e.request.host === host && e.request.uri === path,
+    );
+    if (!logged) problems.push(`${host}${path}: no access log line with the bare path`);
   }
   // Caddy logs an error its error route handled at debug level only, so the route puts the cause
   // on the access line (log_append); without it a dead s3 upstream would leave no trace.

@@ -124,22 +124,44 @@ def test_cors_rejects_unknown_origin(client: TestClient) -> None:
     assert "access-control-allow-origin" not in response.headers
 
 
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ("/health", HTTPStatus.OK),
+        ("/admin/rentals", HTTPStatus.UNAUTHORIZED),
+        ("/admin/support/fines", HTTPStatus.UNAUTHORIZED),
+    ],
+)
 def test_access_log_is_json_with_request_id_and_without_query_string(
-    make_settings: SettingsFactory, capsys: pytest.CaptureFixture[str]
+    make_settings: SettingsFactory,
+    capsys: pytest.CaptureFixture[str],
+    path: str,
+    status: HTTPStatus,
 ) -> None:
     # The app is created inside the test so the log handler writes to the captured stdout.
-    client = TestClient(create_app(make_settings()))
+    user_id = str(uuid.uuid4())
+    with TestClient(create_app(make_settings())) as client:
+        response = client.get(path, params={"phone": "+375291234567", "user_id": user_id})
+    assert response.status_code == status
 
-    response = client.get("/health", params={"phone": "+375291234567"})
-
-    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line]
+    captured = capsys.readouterr()
+    records = [json.loads(line) for line in captured.out.splitlines() if line]
+    # TestClient logs its own outgoing URL in the same process as the API.
+    lines = [
+        record
+        for record in records
+        if not (record.get("logger") == "httpx2" and str(response.request.url) in record["event"])
+    ]
+    logged = json.dumps(lines) + captured.err
+    assert "375291234567" not in logged
+    assert user_id not in logged
     access = [line for line in lines if line.get("event") == "request"]
     assert access == [
         {
             "event": "request",
             "method": "GET",
-            "path": "/health",
-            "status": 200,
+            "path": path,
+            "status": status,
             "duration_ms": access[0]["duration_ms"],
             "request_id": response.headers["x-request-id"],
             "level": "info",
@@ -147,4 +169,3 @@ def test_access_log_is_json_with_request_id_and_without_query_string(
             "timestamp": access[0]["timestamp"],
         }
     ]
-    assert "375291234567" not in capsys.readouterr().out
