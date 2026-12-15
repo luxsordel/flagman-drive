@@ -31,8 +31,7 @@ const query = ['search', 'session', 'X-Amz-Signature', 'code', 'token', 'cursor'
   .map((key) => `${key}=${marker}`)
   .join('&');
 
-// The api host and the admin API reach the stub; s3 has no upstream at all, so its 502 covers the
-// error path, and a hashed asset missing from the build covers the file server's 404. Caddy writes
+// The s3 stub closes the connection for one path, and a missing asset triggers a 404. Caddy writes
 // those error responses itself, and they must carry the same headers as any other answer.
 const pageCsp = "frame-ancestors 'none'";
 // The API's answers carry personal data; the edge must pass its no-store on untouched, and its own
@@ -53,6 +52,13 @@ const cases = [
   {
     host: 's3.localhost',
     path: '/documents/photo.jpg',
+    status: 200,
+    csp: "default-src 'none'; frame-ancestors 'none'",
+    exactCsp: true,
+  },
+  {
+    host: 's3.localhost',
+    path: '/documents/unavailable.jpg',
     status: 502,
     csp: "default-src 'none'; frame-ancestors 'none'",
     exactCsp: true,
@@ -151,7 +157,11 @@ async function run() {
     '});' +
     "res.end('ok')" +
     '});' +
-    '}).listen(8000)';
+    '}).listen(8000);' +
+    "require('http').createServer((req,res)=>{" +
+    "if(req.url.startsWith('/documents/unavailable.jpg')) return req.socket.destroy();" +
+    "res.end('photo')" +
+    '}).listen(8333)';
   docker([
     'run',
     '--detach',
@@ -161,6 +171,8 @@ async function run() {
     name,
     '--network-alias',
     'api',
+    '--network-alias',
+    'seaweedfs',
     'node:lts-alpine',
     'node',
     '-e',
@@ -300,7 +312,10 @@ async function run() {
   // Caddy logs an error its error route handled at debug level only, so the route puts the cause
   // on the access line (log_append); without it a dead s3 upstream would leave no trace.
   const s3Access = entries.find(
-    (e) => e.request.host === 's3.localhost' && e.logger.startsWith('http.log.access'),
+    (e) =>
+      e.request.host === 's3.localhost' &&
+      e.request.uri === '/documents/unavailable.jpg' &&
+      e.logger.startsWith('http.log.access'),
   );
   if (typeof s3Access?.error !== 'string' || s3Access.error === '') {
     problems.push('s3.localhost: the access line has no error cause');
