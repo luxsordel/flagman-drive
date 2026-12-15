@@ -60,7 +60,7 @@ jobs:
 
           # JS/TS parts are npm workspaces with one root lockfile, so they are checked together.
           node=false
-          if [ -f package.json ] && has '^(package\.json|package-lock\.json|packages/|apps/(mobile|admin)/)'; then
+          if [ -f package.json ] && has '^(package\.json|package-lock\.json|packages/|apps/(mobile|admin)/|scripts/check-expo-deps\.mjs$)'; then
             node=true
           fi
 
@@ -102,7 +102,7 @@ jobs:
         working-directory: ${{ matrix.dir }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
           cache-dependency-glob: ${{ matrix.dir }}/uv.lock
@@ -128,7 +128,7 @@ jobs:
         working-directory: apps/api
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
@@ -167,6 +167,8 @@ jobs:
       - run: npm test
       # Expo pins native module versions per SDK; a mismatch passes the checks above but crashes
       # on a device. Bundling catches what Jest cannot: Metro resolution, platform files, assets.
+      # A package a patch behind only warns here: each Expo patch release would otherwise turn every
+      # PR red. The weekly run reports patches (check:deps:strict, ADR-0008).
       - name: Expo SDK compatibility
         run: npm run check:deps --workspaces --if-present
       - name: Bundle for every platform
@@ -179,7 +181,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
@@ -211,7 +213,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
           cache-dependency-glob: tests/load/uv.lock
