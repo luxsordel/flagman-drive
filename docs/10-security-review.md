@@ -131,6 +131,23 @@ docs/03 сам откладывает; **пробел** — не выполне�
 | Веб клиента: refresh в cookie, access в памяти | выполнено | Тест API и jest: cookie `HttpOnly; Secure; SameSite=Strict`, в теле ответа `refresh_token` пуст | `A/identity/tests/test_sign_in.py::test_web_client_gets_the_refresh_token_only_in_a_cookie`, `apps/mobile/src/features/auth/session/tokenStore.web.ts` |
 | Веб админки: refresh в cookie, access в памяти | выполнено | Тест API и vitest. Хранилищ браузера в `apps/admin/src` нет | `A/identity/tests/test_staff_sign_in.py::test_refresh_token_comes_only_in_a_strict_cookie`, `apps/admin/src/auth/session.test.ts` |
 
+#### Сессии и User-Agent в отчёте ZAP от 24 ноября 2026 года ([#229](https://github.com/luxsordel/flagman-drive/issues/229))
+
+- **10112, Session Management Response Identified.** ZAP верно распознал обновление сессии. Признаков
+  утечки нет. В браузере `POST /auth/token/refresh` и `POST /staff/auth/token/refresh` возвращают
+  `access_token` в JSON, а новый refresh — только в cookie `flagman_refresh` и `flagman_staff_refresh`
+  соответственно. Обе имеют атрибуты `HttpOnly`, `Secure` и `SameSite=Strict`. Это контракт `_deliver`
+  и `_deliver_staff` в `A/identity/api.py`. Проверки cookie и ротации для обоих клиентов приведены
+  в таблице выше. Как сигнал об уязвимости это ложное срабатывание.
+- **10104, User Agent Fuzzer.** Ложное срабатывание по коду. В правилах Caddy и в API нет выбора
+  маршрута, прав или ответа по `User-Agent`. У `POST /kyc/application/submit` первая успешная отправка
+  переводит заявку в `pending`, повторная даёт `kyc-locked` (`A/kyc/tests/test_documents.py`,
+  `test_a_submitted_application_is_pending_and_locked`). Повторный `POST /admin/clients/{id}/block`
+  сохраняет первую причину и одну запись в истории (`A/rentals/tests/test_clients_staff_api.py`,
+  `test_a_repeated_block_changes_nothing`). Даже при том же состоянии без входного `X-Request-ID`
+  каждый ответ получает новый идентификатор (`A/core/middleware.py`). Какие именно различия увидел
+  ZAP, по сводке без тел ответов установить нельзя.
+
 ### Авторизация
 
 | Правило | Статус | Как проверено | Где |
