@@ -432,7 +432,31 @@ High и Critical нет, в этой ветке код из-за скана не
 - заголовки COOP, COEP, CORP и Permissions-Policy — #218
 - `style-src 'unsafe-inline'` у приложения — #219
 - cache-control и кэшируемые ответы — #220, разбор ниже
-- похожие на шум срабатывания в собранных JS — #221
+- собранные JS и рекомендация по обходу страниц — [#221](https://github.com/luxsordel/flagman-drive/issues/221), разбор ниже
+
+#### Сборки админки и приложения (#221)
+
+Проверили локальные production-сборки `769c85a` по командам из `infra/stand/web/Dockerfile`:
+`npm run build --workspace @flagman/admin` и `npm run build:web --workspace @flagman/mobile`
+с `EXPO_PUBLIC_API_SAME_ORIGIN=true`. Сверили фрагменты из [#221](https://github.com/luxsordel/flagman-drive/issues/221)
+с исходниками. Самих файлов стенда от 23 ноября и точного числа из отчёта в репозитории нет.
+
+- **10027, Suspicious Comments — ложное срабатывание.** В `apps/admin/dist/assets/index-*.js`
+  фрагмент `lications` перед `{params` — конец адреса `/admin/kyc/applications` в вызове `GET`.
+  Дальше идёт параметр `limit` для очереди KYC (`apps/admin/src/kyc/api.ts`, `queue`). Здесь нет комментария или секрета.
+- **10110, Dangerous JS Functions — ложное срабатывание для веб-приложения на стенде.** В `entry-*.js`
+  есть два вызова `eval`. В `expo-modules-core/src/uuid/index.web.ts` ветка с `eval('require')`
+  предназначена для тестов и среды без `window` и `crypto`. В `expo/src/async-require/fetchThenEval.web.ts`
+  загрузчик выбирает `fetchThenEvalJs.ts` с `eval(body)` в режиме разработки или без `window`. В production в окне браузера используются
+  `crypto.randomUUID()` и элемент `script`. В CSP приложения `script-src 'self'` без `unsafe-eval`.
+- **10096, Timestamp Disclosure — ложное срабатывание в проверенной сборке.** В
+  `apps/mobile/dist/web/_expo/static/js/web/entry-*.js` проверили все совпадения `\b\d{10}\b` с контекстом.
+  Из 269 совпадений 236 — именованные цвета RGBA (например, `1604231423` — `cadetblue`, `0x5f9ea0ff`).
+  Остальные — границы и маски для цветов, константы MurmurHash и SHA-1, флаги React и тайм-аут планировщика.
+  Времени события или данных пользователя среди них нет.
+- **10109, Modern Web Application — информационная рекомендация для обеих SPA.** Client Spider помогает
+  пройти страницы, которые строит JavaScript. Это не дефект приложений. Покрытие маршрутов после входа
+  рассматривается отдельно в [#169](https://github.com/luxsordel/flagman-drive/issues/169).
 
 #### Кэш: плагины 10015 и 10049 (#220)
 
