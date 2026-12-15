@@ -12,7 +12,9 @@ from starlette.routing import Route
 
 from conftest import SettingsFactory
 from flagman.core.app import create_app
+from flagman.core.config import Settings
 from flagman.core.middleware import SecurityHeadersMiddleware
+from flagman.fleet.tests.conftest import Staff
 
 ADMIN_ORIGIN = "http://localhost:5173"
 
@@ -138,10 +140,32 @@ def test_access_log_is_json_with_request_id_and_without_query_string(
     path: str,
     status: HTTPStatus,
 ) -> None:
+    _check_access_log(make_settings(), capsys, path, status)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("path", ["/admin/rentals", "/admin/support/fines"])
+def test_admin_list_does_not_log_the_client_filter(
+    integration_settings: Settings, capsys: pytest.CaptureFixture[str], path: str
+) -> None:
+    operator = Staff(integration_settings)
+    _check_access_log(integration_settings, capsys, path, HTTPStatus.OK, operator.headers)
+
+
+def _check_access_log(
+    settings: Settings,
+    capsys: pytest.CaptureFixture[str],
+    path: str,
+    status: HTTPStatus,
+    headers: dict[str, str] | None = None,
+) -> None:
     # The app is created inside the test so the log handler writes to the captured stdout.
     user_id = str(uuid.uuid4())
-    with TestClient(create_app(make_settings())) as client:
-        response = client.get(path, params={"phone": "+375291234567", "user_id": user_id})
+    params = {"user_id": user_id}
+    if path == "/health":
+        params["phone"] = "+375291234567"
+    with TestClient(create_app(settings)) as client:
+        response = client.get(path, params=params, headers=headers)
     assert response.status_code == status
 
     captured = capsys.readouterr()
