@@ -137,8 +137,10 @@ docs/03 сам откладывает; **пробел** — не выполне�
   утечки нет. В браузере `POST /auth/token/refresh` и `POST /staff/auth/token/refresh` возвращают
   `access_token` в JSON, а новый refresh — только в cookie `flagman_refresh` и `flagman_staff_refresh`
   соответственно. Обе имеют атрибуты `HttpOnly`, `Secure` и `SameSite=Strict`. Это контракт `_deliver`
-  и `_deliver_staff` в `A/identity/api.py`. Проверки cookie и ротации для обоих клиентов приведены
-  в таблице выше. Как сигнал об уязвимости это ложное срабатывание.
+  и `_deliver_staff` в `A/identity/api.py`. Ротацию проверяют
+  `A/identity/tests/test_sign_in.py::test_web_client_refreshes_and_signs_out_with_the_cookie` и
+  `A/identity/tests/test_staff_sign_in.py::test_refresh_rotates_the_cookie_and_logout_ends_the_session`.
+  Как сигнал об уязвимости это ложное срабатывание.
 - **10104, User Agent Fuzzer.** Ложное срабатывание по коду. В правилах Caddy и в API нет выбора
   маршрута, прав или ответа по `User-Agent`. У `POST /kyc/application/submit` первая успешная отправка
   переводит заявку в `pending`, повторная даёт `kyc-locked` (`A/kyc/tests/test_documents.py`,
