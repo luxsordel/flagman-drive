@@ -42,6 +42,7 @@ const noStore = 'no-store';
 const page = 'no-cache';
 const asset = 'public, max-age=31536000, immutable';
 const cases = [
+  { host: 'api.localhost', path: '/health', status: 200, cache: noStore },
   { host: 'api.localhost', path: '/rentals/current', status: 200, cache: noStore },
   { host: 'admin.localhost', path: '/admin/clients', status: 200, cache: noStore },
   { host: 'admin.localhost', path: '/clients', status: 200, csp: pageCsp, cache: page },
@@ -137,9 +138,9 @@ async function run() {
   // `caddy respond` ignores it entirely, so the 413 case would never fire.
   const stubScript =
     "require('http').createServer((req,res)=>{" +
-    "req.resume();" +
+    'req.resume();' +
     "req.on('end',()=>{" +
-    "res.writeHead(200,{" +
+    'res.writeHead(200,{' +
     // The edge must drop this header (-Server in the Caddyfile), even when the API sends one.
     "'Server':'upstream'," +
     // The API sets these itself (core/middleware.py): the edge must replace them, not add a copy.
@@ -147,10 +148,10 @@ async function run() {
     "'X-Content-Type-Options':'nosniff'," +
     "'Referrer-Policy':'no-referrer'," +
     "'Cache-Control':'no-store'" +
-    "});" +
+    '});' +
     "res.end('ok')" +
-    "});" +
-    "}).listen(8000)";
+    '});' +
+    '}).listen(8000)';
   docker([
     'run',
     '--detach',
@@ -215,7 +216,17 @@ async function run() {
     const res = await get(port, ca, host, `${path}?${query}`);
     const where = `${host}${path}`;
     if (res.statusCode !== status) problems.push(`${where}: status ${res.statusCode}`);
-    for (const [header, value] of Object.entries(expected)) {
+    const web = host === 'admin.localhost' || host === 'app.localhost';
+    const isolation = {
+      // Photos on s3 are embedded by both sites. External map sources need not opt in to COEP.
+      'cross-origin-resource-policy': host === 's3.localhost' ? undefined : 'same-origin',
+      'cross-origin-opener-policy': web ? 'same-origin' : undefined,
+      'cross-origin-embedder-policy': undefined,
+      'permissions-policy': web
+        ? 'camera=(self), geolocation=(self), microphone=(), display-capture=()'
+        : undefined,
+    };
+    for (const [header, value] of Object.entries({ ...expected, ...isolation })) {
       if (res.headers[header] !== value) {
         problems.push(`${where}: ${header} is ${res.headers[header]}`);
       }
