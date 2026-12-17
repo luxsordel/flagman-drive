@@ -174,6 +174,9 @@ stand exec postgres psql -U "$(grep '^POSTGRES_SUPERUSER=' stand.env | cut -d= -
 
 - Сервис `backup` раз в сутки делает `pg_dump` в именованном томе `pgbackups` и удаляет копии старше `BACKUP_KEEP_DAYS` дней
   (по умолчанию 7). Фото в SeaweedFS не копируются: они тестовые.
+- При изменении `backup.sh` обновляйте `FLAGMAN_BACKUP_VERSION` в `infra/stand/compose.yml` и проверку
+  в `restore.sh`. Тогда Compose пересоздаст контейнер при выкладке, и плановое копирование перейдёт
+  на новый скрипт. При совпадении имён копий скрипт повторяет запись через секунду без перезаписи.
 - Копия базы вручную: `docker compose ... exec backup sh /stand/bin/backup.sh` (ниже — как вызвать compose).
 - Для домашнего режима архив Caddy, каталога с `pg_dump` и конфигурации volumes выполняется с хоста:
   `infra/stand/bin/backup-volumes.sh`. Архивы пишутся в `STAND_ROOT/volume-backups` с режимом `600`.
@@ -190,6 +193,11 @@ stand exec postgres psql -U "$(grep '^POSTGRES_SUPERUSER=' stand.env | cut -d= -
 воркера с образом миграций по последнему тегу из `deployed-tags.log`. Если выкладка оборвалась и
 версии расходятся, сначала завершите её или откатите образы по инструкции выше. На сервере выполните
 команды из `/opt/flagman`. Для домашнего стенда сначала задайте переменные из раздела про домашний ПК.
+
+Если скрипт сообщает об устаревшем `backup`, убедитесь, что сейчас не выполняется копирование,
+и пересоздайте только этот сервис. После подключения `common.sh` выполните
+`STAND_TAG="$(last_deployed_tag)" stand_compose up -d --no-deps --force-recreate backup`.
+Том с копиями сохранится. Затем повторите восстановление.
 
 ```bash
 infra/stand/bin/restore.sh                                   # список копий

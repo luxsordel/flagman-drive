@@ -108,6 +108,9 @@ services:
     image: postgis/postgis:16-3.6
     entrypoint: ["sh", "/stand/bin/backup.sh", "--loop"]
     environment:
+      # Bump when changing backup.sh: the running shell keeps the old functions
+      # even after a deploy replaces the bind-mounted file. Compose must recreate it.
+      FLAGMAN_BACKUP_VERSION: "2"
       PGHOST: postgres
       # The superuser: a restore drops and creates the database (bin/restore.sh).
       PGUSER: ${POSTGRES_SUPERUSER}

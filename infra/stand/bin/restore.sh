@@ -40,6 +40,12 @@ if [[ "$(backup printenv PGDATABASE)" != "$db" ]]; then
   echo "error: backup and stand disagree on POSTGRES_DB" >&2
   exit 1
 fi
+# A deploy interrupted before compose up can leave the old loop running. Its
+# mv can overwrite the safety copy even when the one-off dump uses the new code.
+if [[ "$(backup printenv FLAGMAN_BACKUP_VERSION)" != 2 ]]; then
+  echo "error: recreate the backup service with the current compose file before restoring" >&2
+  exit 1
+fi
 
 # A failed deploy may already have replaced the containers without recording its
 # tag. Compose start reuses those containers, while migrate uses the logged tag.

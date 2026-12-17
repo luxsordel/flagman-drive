@@ -3,6 +3,9 @@
 set -euo pipefail
 
 bin="$(cd "$(dirname "$0")/../bin" && pwd)"
+# Use the version Compose actually gives a recreated backup container.
+backup_version="$(sed -n '/^  backup:$/,/^  [^ ]/s/^      FLAGMAN_BACKUP_VERSION: "\([0-9]*\)"$/\1/p' "$bin/../compose.yml")"
+export backup_version
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export STAND_ROOT="$tmp" STAND_REPO_ROOT="$tmp" STAND_REGISTRY=local
@@ -30,7 +33,12 @@ case "$*" in
   'exec -T backup '*)
     shift 3
     case "$1" in
-      printenv) echo pilot ;;
+      printenv)
+        case "$2" in
+          PGDATABASE) echo pilot ;;
+          FLAGMAN_BACKUP_VERSION) [[ "$scenario" != legacy-loop ]] && echo "$backup_version" ;;
+          *) exit 1 ;;
+        esac ;;
       mkdir|ln|test|ls|rm|rmdir)
         for arg in "$@"; do
           if [[ "$arg" == /* && "$arg" != /backups* ]]; then exit 90; fi
@@ -151,7 +159,7 @@ run() {
       fi ;;
   esac
   case "$scenario" in
-    invalid|missing|corrupt|empty|busy|leftover|mismatch|roles-failure|migration-failure)
+    invalid|missing|corrupt|empty|busy|leftover|mismatch|legacy-loop|roles-failure|migration-failure)
       expect "live services never stopped" not_called 'stop web'
       expect "no rotation" not_called 'backup sh -s' ;;
     backup-failure)
@@ -170,6 +178,9 @@ run() {
   esac
   case "$scenario" in
     invalid) expect "path rejected before contacting the stand" test ! -s "$tmp/calls" ;;
+    legacy-loop)
+      expect "old loop rejected before staging" not_called 'CREATE DATABASE'
+      expect "operator told to update backup" grep -q 'recreate.*backup' "$tmp/result" ;;
     mismatch) expect "inconsistent deploy reported" grep -q 'worker does not match' "$tmp/result" ;;
     corrupt) expect "archive read" called 'pg_restore' ;;
     empty) expect "revision checked" called 'FROM public.alembic_version' ;;
@@ -194,7 +205,7 @@ run() {
 }
 
 run invalid "../$dump"
-for case_name in missing corrupt empty busy leftover mismatch regular old collision partial-start roles-failure migration-failure \
+for case_name in missing corrupt empty busy leftover mismatch legacy-loop regular old collision partial-start roles-failure migration-failure \
   backup-failure switch-failure lost-ack start-failure readiness-failure rollback-failure; do
   run "$case_name"
 done
