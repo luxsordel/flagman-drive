@@ -17,7 +17,7 @@ d=$(dirname "$0")
 for arg; do [[ "$arg" == --file=* ]] && file=${arg#--file=}; done
 echo partial >"$file"
 [ -f "$d/fail" ] && { echo "pg_dump: connection refused" >&2; exit 1; }
-echo dump >"$file"
+echo "${DUMP_CONTENT:-dump}" >"$file"
 EOF
 # Records how long the loop would wait and stops it, so --loop runs one round.
 cat >"$shims/sleep" <<'EOF'
@@ -84,5 +84,43 @@ code=0
 out=$(PATH="$shims:$PATH" BACKUP_DIR="$dir" BACKUP_KEEP_DAYS=7 sh "$script" 2>&1) || code=$?
 expect "a dump younger than the kept days stays" test -e "$dir/flagman-young.dump"
 expect "a dump just past the kept days goes" test ! -e "$dir/flagman-aged.dump"
+
+# A scheduled dump and the safety copy can finish in the same second. Reproduce
+# that timestamp without racing the clock or sleeping in the test.
+cat >"$shims/date" <<'EOF'
+#!/usr/bin/env bash
+if [[ -f "$(dirname "$0")/first-tick" ]]; then
+  rm "$(dirname "$0")/first-tick"
+  echo 20261028T030000Z
+else
+  echo 20261028T030001Z
+fi
+EOF
+chmod +x "$shims/date"
+cat >"$shims/sleep" <<'EOF'
+#!/bin/sh
+if [ "$1" = 1 ]; then exit 0; fi
+echo "$1" >"$(dirname "$0")/slept"
+exit 99
+EOF
+touch "$shims/first-tick"
+echo selected >"$dir/flagman-20261028T030000Z.dump"
+code=0
+out=$(PATH="$shims:$PATH" BACKUP_DIR="$dir" BACKUP_KEEP_DAYS=7 sh "$script" 2>&1) || code=$?
+expect "a name collision preserves the first dump" grep -qx selected "$dir/flagman-20261028T030000Z.dump"
+expect "the second dump is published separately" grep -qx dump "$dir/flagman-20261028T030001Z.dump"
+expect "a name collision leaves no partial file" test "$code" -eq 0 -a "$(partials)" -eq 0
+
+# After a restore the scheduled loop can see different data in the very same
+# second. Its first dump must not replace the safety copy taken before cutover.
+rm -f "$dir/flagman-20261028T03000"{0,1}Z.dump "$shims/slept"
+touch "$shims/first-tick"
+PATH="$shims:$PATH" BACKUP_DIR="$dir" DUMP_CONTENT=safety sh "$script" >/dev/null
+touch "$shims/first-tick"
+code=0
+PATH="$shims:$PATH" BACKUP_DIR="$dir" sh "$script" --loop >/dev/null || code=$?
+expect "scheduled dump leaves the safety copy intact" grep -qx safety "$dir/flagman-20261028T030000Z.dump"
+expect "scheduled dump retries under its own name" grep -qx dump "$dir/flagman-20261028T030001Z.dump"
+expect "loop waits a day after the retry" test "$code" -eq 99 -a "$(cat "$shims/slept")" = 86400
 
 exit "$failed"
