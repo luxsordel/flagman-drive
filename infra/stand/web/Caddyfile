@@ -101,10 +101,21 @@
 	}
 }
 
+# Both sites need location and photo capture. Keep signed s3 photos and external tiles embeddable:
+# no COEP on the pages, and no same-origin restriction on the s3 host.
+(web_isolation) {
+	header {
+		Cross-Origin-Resource-Policy "same-origin"
+		Cross-Origin-Opener-Policy "same-origin"
+		Permissions-Policy "camera=(self), geolocation=(self), microphone=(), display-capture=()"
+	}
+}
+
 # The admin panel. Its API calls stay on this origin, like the Vite proxy in development, so the
 # staff refresh cookie belongs to admin. and no CORS is needed. Document photos come from s3.
 admin.{$STAND_DOMAIN} {
 	import common
+	import web_isolation
 	@api path /staff/* /admin/*
 	handle @api {
 		import api
@@ -119,6 +130,7 @@ admin.{$STAND_DOMAIN} {
 # The client web app; on iPhones it stands in for a TestFlight build (docs/adr/0021).
 app.{$STAND_DOMAIN} {
 	import common
+	import web_isolation
 	root * /srv/app
 	# The client and API share this origin, so browser auth requests are first-party.
 	@api path /auth/* /me/* /map/* /kyc/* /rentals/* /payment-cards/* /support/*
@@ -133,6 +145,7 @@ app.{$STAND_DOMAIN} {
 # The API for the app. It sets its own security headers (core/middleware.py).
 api.{$STAND_DOMAIN} {
 	import common
+	header Cross-Origin-Resource-Policy "same-origin"
 	import api
 }
 
