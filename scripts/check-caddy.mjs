@@ -65,7 +65,37 @@ const cases = [
     cache: noStore,
   },
   { host: 'app.localhost', path: '/cards/bind', status: 200, csp: pageCsp, cache: page },
-  { host: 'app.localhost', path: '/rentals/current', status: 200, cache: noStore },
+  // A 200 can be the SPA fallback. Check the method and path seen by the API itself.
+  ...[
+    ['GET', '/me'],
+    ['PATCH', '/me'],
+    ['GET', '/payment-cards'],
+    ['POST', '/rentals'],
+    ['GET', '/me/notification-preferences'],
+    ['POST', '/payment-cards/bindings'],
+    // The test provider returns a page on the same origin; its form is outside OpenAPI.
+    ['GET', '/fake-provider/cards'],
+    ['POST', '/fake-provider/cards'],
+    ['GET', '/rentals/current'],
+    ['GET', '/kyc/application'],
+    ['POST', '/kyc/application/submit'],
+    ['GET', '/kyc/documents/selfie_with_license/url'],
+    ['GET', '/support/incidents'],
+    ['POST', '/support/incidents/48623e0c-ec8b-468a-8643-c8cb2ab5cf0a/photos'],
+    ['GET', '/support/messages'],
+    ['POST', '/support/messages/photos'],
+    ['GET', '/support/unread'],
+    ['GET', '/support/fines'],
+    ['POST', '/support/fines/78646def-219d-4256-9438-99ac59be2e23/pay'],
+  ].map(([method, path]) => ({ host: 'app.localhost', method, path, status: 200, cache: noStore })),
+  ...[
+    '/kyc/',
+    '/kyc/upload',
+    '/support/incident',
+    '/menu',
+    '/payment-cards-extra',
+    '/rentals-old',
+  ].map((path) => ({ host: 'app.localhost', path, status: 200, csp: pageCsp, cache: page })),
   { host: 'app.localhost', path: '/maplibre-gl-worker.mjs', status: 200, cache: page },
   {
     host: 'app.localhost',
@@ -149,6 +179,7 @@ async function run() {
     'res.writeHead(200,{' +
     // The edge must drop this header (-Server in the Caddyfile), even when the API sends one.
     "'Server':'upstream'," +
+    "'X-Test-Route':req.method+' '+req.url.split('?')[0]," +
     // The API sets these itself (core/middleware.py): the edge must replace them, not add a copy.
     "'Strict-Transport-Security':'max-age=63072000; includeSubDomains'," +
     "'X-Content-Type-Options':'nosniff'," +
@@ -224,10 +255,16 @@ async function run() {
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer',
   };
-  for (const { host, path, status, csp, exactCsp, cache } of cases) {
-    const res = await get(port, ca, host, `${path}?${query}`);
-    const where = `${host}${path}`;
+  for (const { host, path, method, status, csp, exactCsp, cache } of cases) {
+    const res = await req(port, ca, host, `${path}?${query}`, { method });
+    const where = `${method ?? 'GET'} ${host}${path}`;
     if (res.statusCode !== status) problems.push(`${where}: status ${res.statusCode}`);
+    if (method !== undefined && res.headers['x-test-route'] !== `${method} ${path}`) {
+      problems.push(`${where}: API did not receive the original method and path`);
+    }
+    if (csp === pageCsp && !res.headers['content-type']?.startsWith('text/html')) {
+      problems.push(`${where}: expected the SPA HTML`);
+    }
     const web = host === 'admin.localhost' || host === 'app.localhost';
     const isolation = {
       // Photos on s3 are embedded by both sites. External map sources need not opt in to COEP.
