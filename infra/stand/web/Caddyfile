@@ -133,7 +133,15 @@ app.{$STAND_DOMAIN} {
 	import web_isolation
 	root * /srv/app
 	# The client and API share this origin, so browser auth requests are first-party.
-	@api path /auth/* /me/* /map/* /kyc/* /rentals/* /payment-cards/* /support/*
+	# A trailing /* misses the collection itself. KYC and support also have SPA pages
+	# under their prefixes (e.g. /kyc/upload and /support/incident).
+	@api {
+		path /auth/* /map/* /me /me/* /rentals /rentals/* /payment-cards /payment-cards/*
+		path /fake-provider/cards
+		path /kyc/application /kyc/application/* /kyc/documents/*
+		path /support/fines /support/fines/* /support/incidents /support/incidents/*
+		path /support/messages /support/messages/* /support/unread
+	}
 	handle @api {
 		import api
 	}
