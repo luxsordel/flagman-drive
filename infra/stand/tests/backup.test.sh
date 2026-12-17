@@ -85,4 +85,25 @@ out=$(PATH="$shims:$PATH" BACKUP_DIR="$dir" BACKUP_KEEP_DAYS=7 sh "$script" 2>&1
 expect "a dump younger than the kept days stays" test -e "$dir/flagman-young.dump"
 expect "a dump just past the kept days goes" test ! -e "$dir/flagman-aged.dump"
 
+# A scheduled dump and the safety copy can finish in the same second. Reproduce
+# that timestamp without racing the clock or sleeping in the test.
+cat >"$shims/date" <<'EOF'
+#!/usr/bin/env bash
+if [[ -f "$(dirname "$0")/first-tick" ]]; then
+  rm "$(dirname "$0")/first-tick"
+  echo 20261028T030000Z
+else
+  echo 20261028T030001Z
+fi
+EOF
+chmod +x "$shims/date"
+printf '#!/bin/sh\nexit 0\n' >"$shims/sleep"
+touch "$shims/first-tick"
+echo selected >"$dir/flagman-20261028T030000Z.dump"
+code=0
+out=$(PATH="$shims:$PATH" BACKUP_DIR="$dir" BACKUP_KEEP_DAYS=7 sh "$script" 2>&1) || code=$?
+expect "a name collision preserves the first dump" grep -qx selected "$dir/flagman-20261028T030000Z.dump"
+expect "the second dump is published separately" grep -qx dump "$dir/flagman-20261028T030001Z.dump"
+expect "a name collision leaves no partial file" test "$code" -eq 0 -a "$(partials)" -eq 0
+
 exit "$failed"
