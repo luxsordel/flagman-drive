@@ -9,16 +9,30 @@ set -eu
 dir="${BACKUP_DIR:-/backups}"
 keep_days="${BACKUP_KEEP_DAYS:-7}"
 
+# Link instead of replacing a file another dump has already published.
+publish() {
+  stamp=$(date -u +%Y%m%dT%H%M%SZ) || return 1
+  name="flagman-$stamp.dump"
+  ln -T "$partial" "$dir/$name"
+}
+
 # Every step checks its own exit code: in --loop dump runs as an if condition, where set -e
 # does nothing, and a failed pg_dump must neither pass for a good dump nor cost the old ones.
 dump() {
-  name="flagman-$(date -u +%Y%m%dT%H%M%SZ).dump"
-  # Written under another name first: a dump cut short must never look like a good one.
-  if ! pg_dump --format=custom --no-owner --file="$dir/.partial-$name"; then
-    rm -f "$dir/.partial-$name"
+  # A scheduled dump can overlap the safety copy taken by restore.sh.
+  partial=$(mktemp "$dir/.partial-XXXXXXXXXX") || return 1
+  if ! pg_dump --format=custom --no-owner --file="$partial"; then
+    rm -f "$partial"
     return 1
   fi
-  mv "$dir/.partial-$name" "$dir/$name" || return 1
+  if ! publish 2>/dev/null; then
+    # Keep the existing filename format and retry once on the next UTC second.
+    if ! sleep 1 || ! publish; then
+      rm -f "$partial"
+      return 1
+    fi
+  fi
+  rm -f "$partial" || return 1
   # -mtime +N matches files older than N+1 whole days.
   find "$dir" -maxdepth 1 -name 'flagman-*.dump' -mtime +"$((keep_days - 1))" -delete || return 1
   find "$dir" -maxdepth 1 -name '.partial-*' -mtime +0 -delete || return 1

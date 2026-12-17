@@ -7,11 +7,17 @@
 # existing one (`compose exec postgres flagman-bootstrap-roles`):
 # then it also rotates the passwords and takes back tables a `pg_restore --no-owner` gave the
 # superuser. Runs as the image's superuser over the local socket.
+# --schema-only restores ownership and database grants without altering the cluster's roles.
 #
 # The image sources a script in initdb.d that is not executable; the subshell keeps `set -u` and
 # `exit` from leaking into its entrypoint then.
 bootstrap_roles() (
   set -euo pipefail
+
+  local setup_roles=true
+  if [[ "${1:-}" == --schema-only ]]; then
+    setup_roles=false
+  fi
 
   : "${POSTGRES_USER:?the image superuser is not set}"
   : "${POSTGRES_DB:?POSTGRES_DB is not set}"
@@ -38,7 +44,7 @@ bootstrap_roles() (
 
   # Values come in through \getenv rather than the command line, so the passwords do not show in
   # the process list, and are quoted by format() with %I / %L.
-  psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 \
+  psql --no-psqlrc --quiet --set ON_ERROR_STOP=1 --set setup_roles="$setup_roles" \
     --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
 \getenv owner FLAGMAN_OWNER_USER
 \getenv owner_password FLAGMAN_OWNER_PASSWORD
@@ -74,6 +80,7 @@ BEGIN
 END
 $$;
 
+\if :setup_roles
 SELECT 'CREATE ROLE flagman_app NOLOGIN'
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'flagman_app')
 \gexec
@@ -101,6 +108,7 @@ WHERE NOT EXISTS (
   JOIN pg_roles grp ON grp.oid = m.roleid
   WHERE member.rolname = :'app' AND grp.rolname = 'flagman_app')
 \gexec
+\endif
 
 -- Only these roles connect; PUBLIC loses the default CONNECT and TEMPORARY.
 SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', :'db')
