@@ -67,7 +67,44 @@ const cases = [
     cache: noStore,
   },
   { host: 'app.localhost', path: '/cards/bind', status: 200, csp: pageCsp, cache: page },
-  { host: 'app.localhost', path: '/rentals/current', status: 200, cache: noStore },
+  // A 200 can be the SPA fallback. Check the method and path seen by the API itself.
+  ...[
+    ['GET', '/me'],
+    ['PATCH', '/me'],
+    ['GET', '/payment-cards'],
+    ['POST', '/rentals'],
+    ['GET', '/me/notification-preferences'],
+    ['POST', '/payment-cards/bindings'],
+    // The test provider returns a page on the same origin; its form is outside OpenAPI.
+    ['GET', '/fake-provider/cards'],
+    ['POST', '/fake-provider/cards'],
+    ['GET', '/rentals/current'],
+    ['GET', '/kyc/application'],
+    ['POST', '/kyc/application/submit'],
+    ['GET', '/kyc/documents/selfie_with_license/url'],
+    ['GET', '/support/incidents'],
+    ['POST', '/support/incidents/48623e0c-ec8b-468a-8643-c8cb2ab5cf0a/photos'],
+    ['GET', '/support/messages'],
+    ['POST', '/support/messages/photos'],
+    ['GET', '/support/unread'],
+    ['GET', '/support/fines'],
+    ['POST', '/support/fines/78646def-219d-4256-9438-99ac59be2e23/pay'],
+  ].map(([method, path]) => ({ host: 'app.localhost', method, path, status: 200, cache: noStore })),
+  ...[
+    '/kyc/',
+    '/kyc/upload',
+    '/support/incident',
+    '/menu',
+    '/payment-cards-extra',
+    '/rentals-old',
+    '/fake-provider/cards/extra',
+    '/fake-provider/cards-old',
+    '/payments/webhooks/fake',
+    '/kyc/application-old',
+    '/support/messages-old',
+    '/admin/clients',
+    '/staff/auth',
+  ].map((path) => ({ host: 'app.localhost', path, status: 200, csp: pageCsp, cache: page })),
   { host: 'app.localhost', path: '/maplibre-gl-worker.mjs', status: 200, cache: page },
   {
     host: 'app.localhost',
@@ -114,7 +151,8 @@ function fail(message) {
 function req(port, ca, host, path, { method = 'GET', body, etag } = {}) {
   return new Promise((resolve, reject) => {
     const headers = { host };
-    if (body !== undefined) headers['content-length'] = String(body.byteLength);
+    if (body !== undefined) headers['content-length'] = String(Buffer.byteLength(body));
+    if (typeof body === 'string') headers['content-type'] = 'application/x-www-form-urlencoded';
     if (etag !== undefined) headers['if-none-match'] = etag;
     const r = request(
       { method, host: '127.0.0.1', port, path, servername: host, headers, ca, timeout: 10000 },
@@ -146,11 +184,16 @@ async function run() {
   // `caddy respond` ignores it entirely, so the 413 case would never fire.
   const stubScript =
     "require('http').createServer((req,res)=>{" +
-    'req.resume();' +
+    "const url=new URL(req.url,'http://api');" +
+    "const card=url.pathname==='/fake-provider/cards';" +
+    "let form='';req.on('data',chunk=>{if(card) form+=chunk});" +
     "req.on('end',()=>{" +
+    "const params=req.method==='POST'?new URLSearchParams(form):url.searchParams;" +
+    `if(card && params.get('session')!=='${marker}') {res.writeHead(400);res.end();return;}` +
     'res.writeHead(200,{' +
     // The edge must drop this header (-Server in the Caddyfile), even when the API sends one.
     "'Server':'upstream'," +
+    "'X-Test-Route':req.method+' '+req.url.split('?')[0]," +
     // The API sets these itself (core/middleware.py): the edge must replace them, not add a copy.
     "'Strict-Transport-Security':'max-age=63072000; includeSubDomains'," +
     "'X-Content-Type-Options':'nosniff'," +
@@ -226,10 +269,19 @@ async function run() {
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer',
   };
-  for (const { host, path, status, csp, exactCsp, cache } of cases) {
-    const res = await get(port, ca, host, `${path}?${query}`);
-    const where = `${host}${path}`;
+  for (const { host, path, method, status, csp, exactCsp, cache } of cases) {
+    const cardPost = method === 'POST' && path === '/fake-provider/cards';
+    const res = cardPost
+      ? await req(port, ca, host, path, { method, body: `session=${marker}` })
+      : await req(port, ca, host, `${path}?${query}`, { method });
+    const where = `${method ?? 'GET'} ${host}${path}`;
     if (res.statusCode !== status) problems.push(`${where}: status ${res.statusCode}`);
+    if (method !== undefined && res.headers['x-test-route'] !== `${method} ${path}`) {
+      problems.push(`${where}: API did not receive the original method and path`);
+    }
+    if (csp === pageCsp && !res.headers['content-type']?.startsWith('text/html')) {
+      problems.push(`${where}: expected the SPA HTML`);
+    }
     const web = host === 'admin.localhost' || host === 'app.localhost';
     const isolation = {
       // Photos on s3 are embedded by both sites. External map sources need not opt in to COEP.
@@ -299,7 +351,7 @@ async function run() {
   const logs = docker(['logs', edge]);
   const lines = `${logs.stdout}\n${logs.stderr}`.split('\n').filter((line) => line.trim() !== '');
   for (const line of lines) {
-    if (line.includes(marker)) problems.push(`query value in the log: ${line}`);
+    if (line.includes(marker)) problems.push('query or form value in the log');
   }
 
   const entries = lines
@@ -307,12 +359,15 @@ async function run() {
     .map((line) => JSON.parse(line))
     .filter((entry) => entry.request !== undefined);
   // A missing log line must not count as successful query redaction.
-  for (const { host, path } of cases) {
+  for (const { host, path, method = 'GET' } of cases) {
     const logged = entries.some(
       (e) =>
-        e.logger.startsWith('http.log.access') && e.request.host === host && e.request.uri === path,
+        e.logger.startsWith('http.log.access') &&
+        e.request.host === host &&
+        e.request.method === method &&
+        e.request.uri === path,
     );
-    if (!logged) problems.push(`${host}${path}: no access log line with the bare path`);
+    if (!logged) problems.push(`${method} ${host}${path}: no access log line with the bare path`);
   }
   // Caddy logs an error its error route handled at debug level only, so the route puts the cause
   // on the access line (log_append); without it a dead s3 upstream would leave no trace.
