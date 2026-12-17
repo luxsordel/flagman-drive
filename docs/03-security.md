@@ -75,6 +75,11 @@
 ### Транспорт и заголовки
 - Только HTTPS (HSTS). CORS — явный список доменов. Заголовки безопасности: CSP для админки,
   `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors 'none'`.
+- На стенде Caddy задаёт `Cross-Origin-Resource-Policy: same-origin` для `admin.`, `app.` и
+  `api.`. На `admin.` и `app.` также действуют `Cross-Origin-Opener-Policy: same-origin` и
+  `Permissions-Policy: camera=(self), geolocation=(self), microphone=(), display-capture=()`.
+  Исключения для карт и фотографий описаны в [разборе #218](10-security-review.md#изоляция-страниц-и-ресурсов).
+  Заголовки проверяет `node scripts/check-caddy.mjs`.
 - Кэш: ответы API по умолчанию идут с `Cache-Control: no-store` (общий middleware, маршрут может
   поставить своё значение). На стенде Caddy отдаёт `index.html` и файлы в корне SPA с `no-cache`,
   хешированную статику (`/assets/*`, `/_expo/*`) — с `public, max-age=31536000, immutable`, свои ошибки —
