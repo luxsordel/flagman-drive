@@ -12,7 +12,9 @@ from starlette.routing import Route
 
 from conftest import SettingsFactory
 from flagman.core.app import create_app
+from flagman.core.config import Settings
 from flagman.core.middleware import SecurityHeadersMiddleware
+from flagman.fleet.tests.conftest import Staff
 
 ADMIN_ORIGIN = "http://localhost:5173"
 
@@ -124,22 +126,66 @@ def test_cors_rejects_unknown_origin(client: TestClient) -> None:
     assert "access-control-allow-origin" not in response.headers
 
 
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ("/health", HTTPStatus.OK),
+        ("/admin/rentals", HTTPStatus.UNAUTHORIZED),
+        ("/admin/support/fines", HTTPStatus.UNAUTHORIZED),
+    ],
+)
 def test_access_log_is_json_with_request_id_and_without_query_string(
-    make_settings: SettingsFactory, capsys: pytest.CaptureFixture[str]
+    make_settings: SettingsFactory,
+    capsys: pytest.CaptureFixture[str],
+    path: str,
+    status: HTTPStatus,
+) -> None:
+    _check_access_log(make_settings(), capsys, path, status)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("path", ["/admin/rentals", "/admin/support/fines"])
+def test_admin_list_does_not_log_the_client_filter(
+    integration_settings: Settings, capsys: pytest.CaptureFixture[str], path: str
+) -> None:
+    operator = Staff(integration_settings)
+    _check_access_log(integration_settings, capsys, path, HTTPStatus.OK, operator.headers)
+
+
+def _check_access_log(
+    settings: Settings,
+    capsys: pytest.CaptureFixture[str],
+    path: str,
+    status: HTTPStatus,
+    headers: dict[str, str] | None = None,
 ) -> None:
     # The app is created inside the test so the log handler writes to the captured stdout.
-    client = TestClient(create_app(make_settings()))
+    user_id = str(uuid.uuid4())
+    params = {"user_id": user_id}
+    if path == "/health":
+        params["phone"] = "+375291234567"
+    with TestClient(create_app(settings)) as client:
+        response = client.get(path, params=params, headers=headers)
+    assert response.status_code == status
 
-    response = client.get("/health", params={"phone": "+375291234567"})
-
-    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line]
+    captured = capsys.readouterr()
+    records = [json.loads(line) for line in captured.out.splitlines() if line]
+    # TestClient logs its own outgoing URL in the same process as the API.
+    lines = [
+        record
+        for record in records
+        if not (record.get("logger") == "httpx2" and str(response.request.url) in record["event"])
+    ]
+    logged = json.dumps(lines) + captured.err
+    assert "375291234567" not in logged
+    assert user_id not in logged
     access = [line for line in lines if line.get("event") == "request"]
     assert access == [
         {
             "event": "request",
             "method": "GET",
-            "path": "/health",
-            "status": 200,
+            "path": path,
+            "status": status,
             "duration_ms": access[0]["duration_ms"],
             "request_id": response.headers["x-request-id"],
             "level": "info",
@@ -147,4 +193,3 @@ def test_access_log_is_json_with_request_id_and_without_query_string(
             "timestamp": access[0]["timestamp"],
         }
     ]
-    assert "375291234567" not in capsys.readouterr().out
