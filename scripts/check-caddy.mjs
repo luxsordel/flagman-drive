@@ -27,7 +27,7 @@ const upstream = `${name}-upstream`;
 // Values of the parameters the stand really sees: a client search, a card binding session and the
 // signature of a link to a document photo. Any trace of the marker in a log line is a leak.
 const marker = `leak${randomBytes(6).toString('hex')}`;
-const query = ['search', 'session', 'X-Amz-Signature', 'code', 'token', 'cursor']
+const query = ['search', 'session', 'X-Amz-Signature', 'code', 'token', 'cursor', 'user_id']
   .map((key) => `${key}=${marker}`)
   .join('&');
 
@@ -44,6 +44,8 @@ const cases = [
   { host: 'api.localhost', path: '/health', status: 200, cache: noStore },
   { host: 'api.localhost', path: '/rentals/current', status: 200, cache: noStore },
   { host: 'admin.localhost', path: '/admin/clients', status: 200, cache: noStore },
+  { host: 'admin.localhost', path: '/admin/rentals', status: 200, cache: noStore },
+  { host: 'admin.localhost', path: '/admin/support/fines', status: 200, cache: noStore },
   { host: 'admin.localhost', path: '/clients', status: 200, csp: pageCsp, cache: page },
   { host: 'admin.localhost', path: '/assets/index-abc123.js', status: 200, cache: asset },
   // Not index.html, and not with the asset's cache: either would stay a year under its name.
@@ -304,10 +306,13 @@ async function run() {
     .filter((line) => line.startsWith('{'))
     .map((line) => JSON.parse(line))
     .filter((entry) => entry.request !== undefined);
-  for (const host of new Set(cases.map((item) => item.host))) {
-    if (!entries.some((e) => e.request.host === host && e.logger.startsWith('http.log.access'))) {
-      problems.push(`${host}: no access log line`);
-    }
+  // A missing log line must not count as successful query redaction.
+  for (const { host, path } of cases) {
+    const logged = entries.some(
+      (e) =>
+        e.logger.startsWith('http.log.access') && e.request.host === host && e.request.uri === path,
+    );
+    if (!logged) problems.push(`${host}${path}: no access log line with the bare path`);
   }
   // Caddy logs an error its error route handled at debug level only, so the route puts the cause
   // on the access line (log_append); without it a dead s3 upstream would leave no trace.
