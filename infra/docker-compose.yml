@@ -6,7 +6,7 @@ name: flagman
 
 services:
   postgres:
-    image: postgis/postgis:16-3.6
+    image: postgis/postgis:16-3.7
     environment:
       # Three roles, docs/adr/0031: the image's superuser only bootstraps, backs up and restores;
       # the owner runs the migrations; the API and the worker log in as POSTGRES_USER.

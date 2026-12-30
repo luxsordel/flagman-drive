@@ -105,7 +105,7 @@ services:
   # A dump of Postgres once a day, kept for BACKUP_KEEP_DAYS days (bin/backup.sh).
   backup:
     # The same image as the database, so pg_dump matches the server version.
-    image: postgis/postgis:16-3.6
+    image: postgis/postgis:16-3.7
     entrypoint: ["sh", "/stand/bin/backup.sh", "--loop"]
     environment:
       PGHOST: postgres
